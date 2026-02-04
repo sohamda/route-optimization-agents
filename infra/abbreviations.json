@@ -1,0 +1,10 @@
+{
+  "cognitiveServicesAccounts": "cog-",
+  "insightsComponents": "appi-",
+  "machineLearningServicesWorkspaces": "mlw-",
+  "operationalInsightsWorkspaces": "log-",
+  "resourcesResourceGroups": "rg-",
+  "storageStorageAccounts": "st",
+  "webServerFarms": "plan-",
+  "webSitesFunctions": "func-"
+}

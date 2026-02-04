@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+
+name: route-optimization-agents
+metadata:
+  template: route-optimization-agents@0.0.1
+
+# Infrastructure provider
+infra:
+  provider: bicep
+  path: ./infra
+  module: main
+
+# Service definitions
+services:
+  route-optimizer:
+    project: ./src/functions
+    language: python
+    host: function
+
+# Lifecycle hooks
+hooks:
+  postprovision:
+    windows:
+      shell: pwsh
+      run: ./hooks/postprovision.ps1
+    posix:
+      shell: sh
+      run: ./hooks/postprovision.sh

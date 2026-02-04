@@ -1,0 +1,14 @@
+# Azure Functions
+azure-functions>=1.17.0
+
+# Azure Identity for managed identity authentication
+azure-identity>=1.15.0
+
+# OpenAI SDK for Azure OpenAI
+openai>=1.12.0
+
+# Microsoft Agent Framework (preview)
+agent-framework --pre
+
+# Azure AI Projects SDK
+azure-ai-projects>=1.0.0b1

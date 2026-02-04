@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multi-Agent Route Optimization</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="config.local.js" onerror="console.warn('config.local.js not found. Run azd up/deploy to generate it.')"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        
+        * { font-family: 'Inter', sans-serif; }
+        
+        body {
+            background: linear-gradient(135deg, #0f0f1a 0%, #1a1a2e 50%, #16213e 100%);
+            min-height: 100vh;
+        }
+        
+        .glass-card {
+            background: rgba(255, 255, 255, 0.03);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        
+        .agent-message {
+            animation: slideIn 0.4s ease-out forwards;
+            opacity: 0;
+            transform: translateY(20px);
+        }
+        
+        @keyframes slideIn {
+            to { opacity: 1; transform: translateY(0); }
+        }
+        
+        .typing-dot {
+            animation: bounce 1.4s infinite ease-in-out both;
+        }
+        .typing-dot:nth-child(1) { animation-delay: -0.32s; }
+        .typing-dot:nth-child(2) { animation-delay: -0.16s; }
+        
+        @keyframes bounce {
+            0%, 80%, 100% { transform: scale(0); }
+            40% { transform: scale(1); }
+        }
+        
+        .pulse-ring {
+            animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+        }
+        
+        @keyframes pulse-ring {
+            0% { transform: scale(0.8); opacity: 1; }
+            80%, 100% { transform: scale(1.3); opacity: 0; }
+        }
+        
+        .gradient-border {
+            position: relative;
+            background: linear-gradient(135deg, rgba(99, 102, 241, 0.1), rgba(139, 92, 246, 0.1));
+        }
+        
+        .gradient-border::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border-radius: inherit;
+            padding: 1px;
+            background: linear-gradient(135deg, #6366f1, #8b5cf6, #06b6d4);
+            -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+            mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+            -webkit-mask-composite: xor;
+            mask-composite: exclude;
+        }
+        
+        .workflow-step.active {
+            transform: scale(1.05);
+            box-shadow: 0 0 30px rgba(99, 102, 241, 0.3);
+        }
+        
+        .workflow-step.completed {
+            border-color: #10b981 !important;
+        }
+        
+        .chat-container {
+            height: calc(100vh - 200px);
+            min-height: 500px;
+        }
+        
+        .markdown-content h3 { font-size: 1rem; font-weight: 600; margin: 0.75rem 0 0.5rem; color: #e2e8f0; }
+        .markdown-content h4 { font-size: 0.9rem; font-weight: 600; margin: 0.5rem 0 0.25rem; color: #cbd5e1; }
+        .markdown-content ul { margin: 0.25rem 0; padding-left: 1.25rem; }
+        .markdown-content li { margin: 0.125rem 0; color: #94a3b8; font-size: 0.85rem; }
+        .markdown-content strong { color: #f1f5f9; }
+        .markdown-content p { margin: 0.25rem 0; color: #94a3b8; font-size: 0.85rem; }
+        .markdown-content table { width: 100%; margin: 0.5rem 0; border-collapse: collapse; }
+        .markdown-content th, .markdown-content td { padding: 0.25rem 0.5rem; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.1); font-size: 0.8rem; }
+        .markdown-content th { color: #e2e8f0; font-weight: 600; }
+        .markdown-content td { color: #94a3b8; }
+    </style>
+</head>
+<body class="text-gray-100">
+    <div class="container mx-auto px-4 py-6 max-w-7xl">
+        <!-- Header -->
+        <header class="text-center mb-8">
+            <div class="inline-flex items-center gap-3 mb-2">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center">
+                    <span class="text-xl">🤖</span>
+                </div>
+                <h1 class="text-2xl font-bold bg-gradient-to-r from-indigo-400 via-purple-400 to-cyan-400 bg-clip-text text-transparent">
+                    Multi-Agent Route Optimization
+                </h1>
+            </div>
+            <p class="text-gray-400 text-sm">Microsoft Agent Framework • Group Chat Pattern</p>
+        </header>
+
+        <!-- Main Layout -->
+        <div class="grid lg:grid-cols-4 gap-6">
+            <!-- Left Panel: Scenario & Workflow -->
+            <div class="lg:col-span-1 space-y-4">
+                <!-- Scenario Card -->
+                <div class="glass-card rounded-2xl p-5">
+                    <h2 class="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-4">Scenario</h2>
+                    
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-xs text-gray-500 mb-1">Driver</label>
+                            <select id="driverSelect" class="w-full bg-gray-800/50 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500">
+                                <option value="D001">D001 - Jan de Vries</option>
+                                <option value="D002">D002 - Pieter van den Berg</option>
+                                <option value="D003">D003 - Willem Jansen</option>
+                            </select>
+                        </div>
+                        
+                        <div>
+                            <label class="block text-xs text-gray-500 mb-1">Reason</label>
+                            <select id="reasonSelect" class="w-full bg-gray-800/50 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500">
+                                <option value="called in sick">Called in sick</option>
+                                <option value="vehicle breakdown">Vehicle breakdown</option>
+                                <option value="emergency leave">Emergency leave</option>
+                            </select>
+                        </div>
+                        
+                        <button id="startBtn" onclick="startOptimization()" 
+                            class="w-full py-3 px-4 rounded-xl font-medium text-sm bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 transition-all duration-200 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
+                            <span>▶</span>
+                            <span>Start Optimization</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Workflow Steps -->
+                <div class="glass-card rounded-2xl p-5">
+                    <h2 class="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-4">Agent Workflow</h2>
+                    
+                    <div class="space-y-3">
+                        <div id="step-orchestrator" class="workflow-step glass-card rounded-xl p-3 border border-gray-700/50 transition-all duration-300">
+                            <div class="flex items-center gap-3">
+                                <div class="w-8 h-8 rounded-lg bg-purple-500/20 flex items-center justify-center text-lg">🎯</div>
+                                <div>
+                                    <div class="text-sm font-medium">Orchestrator</div>
+                                    <div class="text-xs text-gray-500">Coordinates workflow</div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="flex justify-center">
+                            <div class="w-0.5 h-4 bg-gray-700"></div>
+                        </div>
+                        
+                        <div id="step-RouteAnalyzer" class="workflow-step glass-card rounded-xl p-3 border border-gray-700/50 transition-all duration-300">
+                            <div class="flex items-center gap-3">
+                                <div class="w-8 h-8 rounded-lg bg-blue-500/20 flex items-center justify-center text-lg">📊</div>
+                                <div>
+                                    <div class="text-sm font-medium">Route Analyzer</div>
+                                    <div class="text-xs text-gray-500">Analyzes deliveries</div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="flex justify-center">
+                            <div class="w-0.5 h-4 bg-gray-700"></div>
+                        </div>
+                        
+                        <div id="step-ScheduleOptimizer" class="workflow-step glass-card rounded-xl p-3 border border-gray-700/50 transition-all duration-300">
+                            <div class="flex items-center gap-3">
+                                <div class="w-8 h-8 rounded-lg bg-green-500/20 flex items-center justify-center text-lg">📅</div>
+                                <div>
+                                    <div class="text-sm font-medium">Schedule Optimizer</div>
+                                    <div class="text-xs text-gray-500">Creates redistribution plan</div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="flex justify-center">
+                            <div class="w-0.5 h-4 bg-gray-700"></div>
+                        </div>
+                        
+                        <div id="step-DriverAssigner" class="workflow-step glass-card rounded-xl p-3 border border-gray-700/50 transition-all duration-300">
+                            <div class="flex items-center gap-3">
+                                <div class="w-8 h-8 rounded-lg bg-orange-500/20 flex items-center justify-center text-lg">🚚</div>
+                                <div>
+                                    <div class="text-sm font-medium">Driver Assigner</div>
+                                    <div class="text-xs text-gray-500">Confirms assignments</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Stats -->
+                <div id="statsPanel" class="glass-card rounded-2xl p-5 hidden">
+                    <h2 class="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-4">Results</h2>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div class="bg-gray-800/30 rounded-xl p-3 text-center">
+                            <div id="statDeliveries" class="text-2xl font-bold text-indigo-400">-</div>
+                            <div class="text-xs text-gray-500">Deliveries</div>
+                        </div>
+                        <div class="bg-gray-800/30 rounded-xl p-3 text-center">
+                            <div id="statAgents" class="text-2xl font-bold text-green-400">-</div>
+                            <div class="text-xs text-gray-500">Agent Turns</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Panel: Chat -->
+            <div class="lg:col-span-3">
+                <div class="glass-card rounded-2xl overflow-hidden">
+                    <!-- Chat Header -->
+                    <div class="px-5 py-4 border-b border-gray-700/50 flex items-center justify-between">
+                        <div class="flex items-center gap-3">
+                            <div class="flex -space-x-2">
+                                <div class="w-8 h-8 rounded-full bg-purple-500/20 border-2 border-gray-800 flex items-center justify-center text-sm">🎯</div>
+                                <div class="w-8 h-8 rounded-full bg-blue-500/20 border-2 border-gray-800 flex items-center justify-center text-sm">📊</div>
+                                <div class="w-8 h-8 rounded-full bg-green-500/20 border-2 border-gray-800 flex items-center justify-center text-sm">📅</div>
+                                <div class="w-8 h-8 rounded-full bg-orange-500/20 border-2 border-gray-800 flex items-center justify-center text-sm">🚚</div>
+                            </div>
+                            <div>
+                                <div class="font-medium text-sm">Agent Group Chat</div>
+                                <div class="text-xs text-gray-500">4 agents collaborating</div>
+                            </div>
+                        </div>
+                        <div id="statusBadge" class="flex items-center gap-2 px-3 py-1 rounded-full bg-gray-700/50 text-xs">
+                            <div class="w-2 h-2 rounded-full bg-gray-500"></div>
+                            <span class="text-gray-400">Ready</span>
+                        </div>
+                    </div>
+
+                    <!-- Chat Messages -->
+                    <div id="chatContainer" class="chat-container overflow-y-auto p-5 space-y-4">
+                        <div class="flex items-center justify-center h-full">
+                            <div class="text-center text-gray-500">
+                                <div class="text-4xl mb-3">💬</div>
+                                <div class="text-sm">Click "Start Optimization" to begin</div>
+                                <div class="text-xs text-gray-600 mt-1">Agents will collaborate to solve the route problem</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Azure Function API URL - loaded from config.local.js (generated by azd up)
+        // Fallback to empty if config not found
+        const config = window.API_CONFIG || { baseUrl: '', apiKey: '' };
+        const API_URL = config.baseUrl && config.apiKey 
+            ? `${config.baseUrl}/api/optimize-routes?code=${config.apiKey}`
+            : '';
+        
+        const AGENTS = {
+            'Orchestrator': { icon: '🎯', color: 'purple', gradient: 'from-purple-500 to-indigo-600' },
+            'RouteAnalyzer': { icon: '📊', color: 'blue', gradient: 'from-blue-500 to-cyan-600' },
+            'ScheduleOptimizer': { icon: '📅', color: 'green', gradient: 'from-green-500 to-emerald-600' },
+            'DriverAssigner': { icon: '🚚', color: 'orange', gradient: 'from-orange-500 to-amber-600' }
+        };
+
+        let isRunning = false;
+
+        function setStatus(status, color = 'gray') {
+            const badge = document.getElementById('statusBadge');
+            const colors = {
+                gray: 'bg-gray-500',
+                green: 'bg-green-500',
+                yellow: 'bg-yellow-500',
+                red: 'bg-red-500',
+                blue: 'bg-blue-500'
+            };
+            badge.innerHTML = `
+                <div class="w-2 h-2 rounded-full ${colors[color]} ${color === 'yellow' ? 'animate-pulse' : ''}"></div>
+                <span class="text-gray-300">${status}</span>
+            `;
+        }
+
+        function setActiveStep(agentName) {
+            document.querySelectorAll('.workflow-step').forEach(el => {
+                el.classList.remove('active');
+            });
+            
+            const step = document.getElementById(`step-${agentName}`);
+            if (step) {
+                step.classList.add('active');
+            }
+        }
+
+        function completeStep(agentName) {
+            const step = document.getElementById(`step-${agentName}`);
+            if (step) {
+                step.classList.remove('active');
+                step.classList.add('completed');
+            }
+        }
+
+        function addTypingIndicator(agentName) {
+            const agent = AGENTS[agentName] || AGENTS['Orchestrator'];
+            const chat = document.getElementById('chatContainer');
+            
+            const typingDiv = document.createElement('div');
+            typingDiv.id = 'typing-indicator';
+            typingDiv.className = 'flex gap-3 agent-message';
+            typingDiv.innerHTML = `
+                <div class="w-10 h-10 rounded-xl bg-${agent.color}-500/20 flex items-center justify-center text-xl flex-shrink-0">
+                    ${agent.icon}
+                </div>
+                <div class="glass-card rounded-2xl rounded-tl-none px-4 py-3 max-w-2xl">
+                    <div class="text-xs font-medium text-${agent.color}-400 mb-1">${agentName}</div>
+                    <div class="flex items-center gap-1.5 py-2">
+                        <div class="typing-dot w-2 h-2 rounded-full bg-gray-400"></div>
+                        <div class="typing-dot w-2 h-2 rounded-full bg-gray-400"></div>
+                        <div class="typing-dot w-2 h-2 rounded-full bg-gray-400"></div>
+                        <span class="text-xs text-gray-500 ml-2">thinking...</span>
+                    </div>
+                </div>
+            `;
+            chat.appendChild(typingDiv);
+            chat.scrollTop = chat.scrollHeight;
+        }
+
+        function removeTypingIndicator() {
+            const indicator = document.getElementById('typing-indicator');
+            if (indicator) indicator.remove();
+        }
+
+        function addMessage(agentName, content, isInitial = false) {
+            removeTypingIndicator();
+            
+            const agent = AGENTS[agentName] || AGENTS['Orchestrator'];
+            const chat = document.getElementById('chatContainer');
+            
+            if (isInitial) {
+                chat.innerHTML = '';
+            }
+            
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'flex gap-3 agent-message';
+            
+            // Parse markdown content
+            let htmlContent;
+            try {
+                htmlContent = marked.parse(content);
+            } catch (e) {
+                // Fallback if marked isn't available
+                htmlContent = content.replace(/\n/g, '<br>').replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+            }
+            
+            messageDiv.innerHTML = `
+                <div class="w-10 h-10 rounded-xl bg-${agent.color}-500/20 flex items-center justify-center text-xl flex-shrink-0">
+                    ${agent.icon}
+                </div>
+                <div class="gradient-border rounded-2xl rounded-tl-none px-4 py-3 max-w-3xl flex-1">
+                    <div class="flex items-center justify-between mb-2">
+                        <span class="text-xs font-medium bg-gradient-to-r ${agent.gradient} bg-clip-text text-transparent">${agentName}</span>
+                        <span class="text-xs text-gray-600">${new Date().toLocaleTimeString()}</span>
+                    </div>
+                    <div class="markdown-content text-sm text-gray-300 leading-relaxed">
+                        ${htmlContent}
+                    </div>
+                </div>
+            `;
+            
+            chat.appendChild(messageDiv);
+            chat.scrollTop = chat.scrollHeight;
+            
+            completeStep(agentName);
+        }
+
+        async function startOptimization() {
+            if (isRunning) return;
+            isRunning = true;
+            
+            const btn = document.getElementById('startBtn');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="animate-spin">⟳</span><span>Processing...</span>';
+            
+            const driverId = document.getElementById('driverSelect').value;
+            const reason = document.getElementById('reasonSelect').value;
+            
+            // Clear chat and reset steps
+            document.getElementById('chatContainer').innerHTML = '';
+            document.querySelectorAll('.workflow-step').forEach(el => {
+                el.classList.remove('active', 'completed');
+            });
+            document.getElementById('statsPanel').classList.add('hidden');
+            
+            setStatus('Connecting...', 'yellow');
+            
+            // Add initial orchestrator message
+            setActiveStep('orchestrator');
+            addTypingIndicator('Orchestrator');
+            
+            await sleep(1000);
+            
+            const driverNames = {
+                'D001': 'Jan de Vries',
+                'D002': 'Pieter van den Berg', 
+                'D003': 'Willem Jansen'
+            };
+            
+            addMessage('Orchestrator', `🚨 **Alert**: Driver **${driverNames[driverId]}** (${driverId}) has ${reason}.\n\nInitiating multi-agent route optimization workflow. I'll coordinate with our specialist agents to redistribute the affected deliveries.`, true);
+            
+            setStatus('Calling API...', 'yellow');
+            
+            try {
+                if (!API_URL) {
+                    throw new Error('API not configured. Run "azd up" or "azd provision" to generate config.local.js');
+                }
+                
+                const response = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ driver_id: driverId, reason: reason })
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`API error: ${response.status}`);
+                }
+                
+                const data = await response.json();
+                
+                setStatus('Agents working...', 'blue');
+                
+                // Animate each agent response
+                for (let i = 0; i < data.conversation.length; i++) {
+                    const msg = data.conversation[i];
+                    
+                    setActiveStep(msg.agent);
+                    addTypingIndicator(msg.agent);
+                    
+                    // Simulate thinking time
+                    await sleep(2000 + Math.random() * 1000);
+                    
+                    addMessage(msg.agent, msg.response);
+                    
+                    await sleep(500);
+                }
+                
+                // Final plan from orchestrator
+                if (data.final_plan) {
+                    await sleep(1000);
+                    setActiveStep('orchestrator');
+                    addTypingIndicator('Orchestrator');
+                    await sleep(1500);
+                    addMessage('Orchestrator', `## ✅ Final Optimization Plan\n\n${data.final_plan}`);
+                    completeStep('orchestrator');
+                }
+                
+                // Show stats
+                document.getElementById('statDeliveries').textContent = data.affected_deliveries;
+                document.getElementById('statAgents').textContent = data.total_agent_turns || data.conversation.length;
+                document.getElementById('statsPanel').classList.remove('hidden');
+                
+                setStatus('Complete', 'green');
+                
+            } catch (error) {
+                console.error('Error:', error);
+                setStatus('Error', 'red');
+                addMessage('Orchestrator', `❌ **Error**: Failed to complete optimization.\n\n\`${error.message}\`\n\nPlease check the API connection and try again.`);
+            }
+            
+            btn.disabled = false;
+            btn.innerHTML = '<span>▶</span><span>Start Optimization</span>';
+            isRunning = false;
+        }
+
+        function sleep(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+    </script>
+</body>
+</html>
