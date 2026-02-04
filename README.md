@@ -83,6 +83,15 @@ func start
 
 Azure OpenAI (GPT-4o) • AI Foundry Hub & Project • Azure Functions • Application Insights • Storage Account
 
+## Monitoring
+
+Azure OpenAI usage is logged to Log Analytics. See [Azure OpenAI Monitoring Queries](docs/Azure_OpenAI_Monitoring_Queries.md) for KQL queries to track:
+
+- **Token usage** - Prompt and completion tokens over time
+- **API calls** - Total calls per model, streaming vs non-streaming
+- **Latency** - Per request and per model (avg, max, P95)
+- **Request details** - Individual request inspection, slow request detection
+
 ## Clean Up
 
 ```bash
