@@ -9,6 +9,7 @@ param kind string = 'OpenAI'
 param deployments array = []
 param publicNetworkAccess string = 'Enabled'
 param disableLocalAuth bool = true
+param logAnalyticsWorkspaceId string = ''
 
 resource aiServices 'Microsoft.CognitiveServices/accounts@2024-06-01-preview' = {
   name: name
@@ -42,6 +43,27 @@ resource deployment 'Microsoft.CognitiveServices/accounts/deployments@2024-06-01
     }
   }
 ]
+
+// Diagnostic settings for Azure OpenAI logging
+resource diagnosticSettings 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (!empty(logAnalyticsWorkspaceId)) {
+  name: '${name}-diagnostics'
+  scope: aiServices
+  properties: {
+    workspaceId: logAnalyticsWorkspaceId
+    logs: [
+      {
+        categoryGroup: 'allLogs'
+        enabled: true
+      }
+    ]
+    metrics: [
+      {
+        category: 'AllMetrics'
+        enabled: true
+      }
+    ]
+  }
+}
 
 output id string = aiServices.id
 output name string = aiServices.name

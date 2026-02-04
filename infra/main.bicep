@@ -84,6 +84,7 @@ module openAi 'core/ai/ai-services.bicep' = {
     name: '${abbrs.cognitiveServicesAccounts}${resourceToken}'
     location: openAiLocation
     tags: tags
+    logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsId
     deployments: [
       {
         name: chatGptDeploymentName
