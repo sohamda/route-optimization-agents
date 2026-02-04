@@ -37,7 +37,7 @@ azd up
 
 A web-based UI is included at `src/frontend/index.html` for interacting with the optimization system.
 
-![Frontend Screenshot](docs/frontend-screenshot.png)
+![Frontend Screenshot](docs/screenshot.png)
 
 **Features:**
 - Visual agent workflow progress
