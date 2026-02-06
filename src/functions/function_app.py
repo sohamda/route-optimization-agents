@@ -2,13 +2,16 @@
 Route Optimization Multi-Agent System
 Uses Microsoft Agent Framework with Group Chat pattern to optimize delivery routes
 when a driver becomes unavailable (e.g., calls in sick).
+
+Designed for stateless invocation from M365 Copilot Agent with conversation history support.
 """
 
 import azure.functions as func
 import json
 import logging
 import os
-from typing import Any, cast
+from datetime import datetime, timezone
+from typing import Any, cast, Optional
 
 from azure.identity import DefaultAzureCredential
 from agent_framework.azure import AzureOpenAIChatClient
@@ -31,183 +34,302 @@ logger = logging.getLogger(__name__)
 
 
 # =============================================================================
-# Mock Data and Tools - South Holland (Zuid-Holland) Operations
+# Tool Definitions for Each Agent
 # =============================================================================
 
-# Sample driver data - Dutch drivers operating in South Holland regions
-# Regions: Rotterdam, Den Haag (The Hague), Leiden, Delft, Dordrecht
-DRIVERS = {
-    "D001": {"name": "Jan de Vries", "capacity": 20, "region": "Rotterdam", "status": "sick", "skills": ["fragile", "heavy"], "license_plate": "NL-AB-123"},
-    "D002": {"name": "Pieter van den Berg", "capacity": 18, "region": "Rotterdam", "status": "available", "skills": ["fragile"], "license_plate": "NL-CD-456"},
-    "D003": {"name": "Willem Jansen", "capacity": 22, "region": "Den Haag", "status": "available", "skills": ["heavy", "oversized"], "license_plate": "NL-EF-789"},
-    "D004": {"name": "Bram Bakker", "capacity": 15, "region": "Leiden", "status": "available", "skills": ["fragile", "express"], "license_plate": "NL-GH-012"},
-    "D005": {"name": "Kees Visser", "capacity": 25, "region": "Rotterdam", "status": "on_route", "skills": ["heavy"], "license_plate": "NL-IJ-345"},
-    "D006": {"name": "Hendrik Smit", "capacity": 20, "region": "Delft", "status": "available", "skills": ["fragile", "heavy"], "license_plate": "NL-KL-678"},
-    "D007": {"name": "Thomas de Groot", "capacity": 18, "region": "Dordrecht", "status": "available", "skills": ["oversized", "heavy"], "license_plate": "NL-MN-901"},
-}
-
-# Sample route/delivery data - Deliveries across South Holland
-ROUTES = {
-    "D001": {
-        "driver_id": "D001",
-        "driver_name": "Jan de Vries",
-        "total_deliveries": 15,
-        "estimated_hours": 8,
-        "regions": ["Rotterdam", "Den Haag"],
-        "deliveries": [
-            {"id": "DEL001", "address": "Coolsingel 42", "city": "Rotterdam", "postal_code": "3011 AD", "region": "Rotterdam", "priority": "high", "type": "fragile", "time_window": "09:00-12:00"},
-            {"id": "DEL002", "address": "Witte de Withstraat 78", "city": "Rotterdam", "postal_code": "3012 BR", "region": "Rotterdam", "priority": "normal", "type": "standard", "time_window": "10:00-14:00"},
-            {"id": "DEL003", "address": "Kralingse Plaslaan 15", "city": "Rotterdam", "postal_code": "3062 DA", "region": "Rotterdam", "priority": "high", "type": "heavy", "time_window": "08:00-11:00"},
-            {"id": "DEL004", "address": "Binnenhof 8", "city": "Den Haag", "postal_code": "2513 AA", "region": "Den Haag", "priority": "normal", "type": "standard", "time_window": "12:00-16:00"},
-            {"id": "DEL005", "address": "Laan van Meerdervoort 256", "city": "Den Haag", "postal_code": "2563 AL", "region": "Den Haag", "priority": "express", "type": "fragile", "time_window": "09:00-10:00"},
-            {"id": "DEL006", "address": "Meent 112", "city": "Rotterdam", "postal_code": "3011 JR", "region": "Rotterdam", "priority": "normal", "type": "standard", "time_window": "11:00-15:00"},
-            {"id": "DEL007", "address": "Noordeinde 68", "city": "Den Haag", "postal_code": "2514 GL", "region": "Den Haag", "priority": "high", "type": "heavy", "time_window": "13:00-17:00"},
-            {"id": "DEL008", "address": "Mauritsweg 33", "city": "Rotterdam", "postal_code": "3012 JT", "region": "Rotterdam", "priority": "normal", "type": "standard", "time_window": "14:00-18:00"},
-            {"id": "DEL009", "address": "Schiedamseweg 95", "city": "Rotterdam", "postal_code": "3026 AD", "region": "Rotterdam", "priority": "normal", "type": "fragile", "time_window": "10:00-14:00"},
-            {"id": "DEL010", "address": "Spui 175", "city": "Den Haag", "postal_code": "2511 BM", "region": "Den Haag", "priority": "express", "type": "standard", "time_window": "08:00-09:00"},
-            {"id": "DEL011", "address": "Nieuwe Binnenweg 45", "city": "Rotterdam", "postal_code": "3014 GD", "region": "Rotterdam", "priority": "normal", "type": "standard", "time_window": "15:00-18:00"},
-            {"id": "DEL012", "address": "Hofweg 12", "city": "Den Haag", "postal_code": "2511 AH", "region": "Den Haag", "priority": "high", "type": "oversized", "time_window": "09:00-13:00"},
-            {"id": "DEL013", "address": "Weena 455", "city": "Rotterdam", "postal_code": "3013 AL", "region": "Rotterdam", "priority": "normal", "type": "standard", "time_window": "11:00-15:00"},
-            {"id": "DEL014", "address": "Bergweg 180", "city": "Rotterdam", "postal_code": "3037 GG", "region": "Rotterdam", "priority": "normal", "type": "fragile", "time_window": "12:00-16:00"},
-            {"id": "DEL015", "address": "Stationsweg 28", "city": "Den Haag", "postal_code": "2515 BP", "region": "Den Haag", "priority": "high", "type": "heavy", "time_window": "10:00-14:00"},
-        ]
-    }
-}
-
-
-def get_route_details(driver_id: str) -> dict:
-    """Get current route details for a driver."""
-    if driver_id in ROUTES:
-        return ROUTES[driver_id]
-    return {"error": f"No route found for driver {driver_id}"}
-
-
-def get_available_drivers(region: str = None) -> list[dict]:
-    """Get list of available drivers, optionally filtered by region."""
-    available = []
-    for driver_id, driver in DRIVERS.items():
-        if driver["status"] == "available":
-            if region is None or driver["region"] == region:
-                available.append({
-                    "id": driver_id,
-                    "name": driver["name"],
-                    "capacity": driver["capacity"],
-                    "region": driver["region"],
-                    "skills": driver["skills"]
-                })
-    return available
-
-
-def get_driver_current_load(driver_id: str) -> dict:
-    """Get the current delivery load for a driver."""
-    if driver_id in ROUTES:
-        route = ROUTES[driver_id]
-        return {
-            "driver_id": driver_id,
-            "current_deliveries": route["total_deliveries"],
-            "capacity": DRIVERS[driver_id]["capacity"],
-            "available_capacity": DRIVERS[driver_id]["capacity"] - route["total_deliveries"]
+# RouteAnalyzer MCP Tools - for fetching impacted deliveries and potential replacements
+ROUTE_ANALYZER_MCP_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_impacted_deliveries",
+            "description": "Send sick driver information to MCP server to retrieve all impacted deliveries that need reassignment. Returns delivery details including addresses, priorities, time windows, and special requirements.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "driver_name": {
+                        "type": "string",
+                        "description": "Full name of the sick/unavailable driver"
+                    },
+                    "driver_id": {
+                        "type": "string",
+                        "description": "Optional driver ID if known"
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "Reason for unavailability (e.g., 'sick', 'emergency')"
+                    }
+                },
+                "required": ["driver_name"]
+            }
         }
-    return {
-        "driver_id": driver_id,
-        "current_deliveries": 0,
-        "capacity": DRIVERS.get(driver_id, {}).get("capacity", 0),
-        "available_capacity": DRIVERS.get(driver_id, {}).get("capacity", 0)
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_potential_replacement_drivers",
+            "description": "Query MCP server for potential replacement drivers based on the impacted deliveries. Returns available drivers with their capacity, skills, current load, and region compatibility.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "impacted_regions": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "List of regions where deliveries are impacted (e.g., ['Rotterdam', 'Den Haag'])"
+                    },
+                    "required_skills": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "List of required skills for deliveries (e.g., ['fragile', 'heavy'])"
+                    },
+                    "min_capacity_needed": {
+                        "type": "integer",
+                        "description": "Minimum total capacity needed across all replacement drivers"
+                    }
+                },
+                "required": ["impacted_regions"]
+            }
+        }
     }
+]
+
+# ScheduleOptimizer API Tools - for getting optimized route suggestions
+SCHEDULE_OPTIMIZER_API_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_optimized_route_assignments",
+            "description": "Call the route optimization API to get optimized driver-delivery assignments. The API considers travel time, driver capacity, time windows, and delivery priorities to suggest optimal assignments.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "impacted_deliveries": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "delivery_id": {"type": "string"},
+                                "region": {"type": "string"},
+                                "priority": {"type": "string"},
+                                "time_window": {"type": "string"},
+                                "type": {"type": "string"}
+                            }
+                        },
+                        "description": "List of deliveries that need to be reassigned"
+                    },
+                    "available_drivers": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "driver_id": {"type": "string"},
+                                "name": {"type": "string"},
+                                "available_capacity": {"type": "integer"},
+                                "region": {"type": "string"},
+                                "skills": {"type": "array", "items": {"type": "string"}}
+                            }
+                        },
+                        "description": "List of available drivers for assignment"
+                    },
+                    "optimization_preference": {
+                        "type": "string",
+                        "enum": ["minimize_delay", "balance_load", "minimize_travel"],
+                        "description": "Optimization strategy preference"
+                    }
+                },
+                "required": ["impacted_deliveries", "available_drivers"]
+            }
+        }
+    }
+]
+
+# DriverAssigner has no tools - it reasons over the outputs from other agents
+DRIVER_ASSIGNER_TOOLS = []  # Pure reasoning agent
 
 
-def calculate_route_optimization(deliveries: list, available_drivers: list) -> dict:
-    """Mock route optimization calculation."""
-    # Simple distribution algorithm (in real scenario, would use actual route optimization)
-    assignments = []
-    deliveries_per_driver = len(deliveries) // len(available_drivers) if available_drivers else 0
+def format_conversation_history(conversation_history: list[dict]) -> str:
+    """
+    Format conversation history from OpenAI chat format into a readable summary.
     
-    for i, driver in enumerate(available_drivers):
-        start_idx = i * deliveries_per_driver
-        end_idx = start_idx + deliveries_per_driver if i < len(available_drivers) - 1 else len(deliveries)
-        assigned_deliveries = deliveries[start_idx:end_idx]
+    Args:
+        conversation_history: List of {"role": str, "content": str} messages
         
-        assignments.append({
-            "driver_id": driver["id"],
-            "driver_name": driver["name"],
-            "assigned_deliveries": [d["id"] for d in assigned_deliveries],
-            "delivery_count": len(assigned_deliveries),
-            "estimated_additional_hours": len(assigned_deliveries) * 0.5
-        })
+    Returns:
+        Formatted string summarizing the prior conversation
+    """
+    if not conversation_history:
+        return ""
     
-    return {
-        "optimization_result": "success",
-        "total_deliveries_reassigned": len(deliveries),
-        "drivers_assigned": len(assignments),
-        "assignments": assignments
-    }
+    formatted_lines = ["=== Previous Conversation Context ==="]
+    for msg in conversation_history:
+        role = msg.get("role", "unknown").capitalize()
+        content = msg.get("content", "")
+        # Truncate very long messages for context injection
+        if len(content) > 500:
+            content = content[:500] + "...[truncated]"
+        formatted_lines.append(f"{role}: {content}")
+    formatted_lines.append("=== End Previous Context ===")
+    
+    return "\n".join(formatted_lines)
+
+
+def extract_prior_suggestions(conversation_history: list[dict]) -> list[str]:
+    """
+    Extract any previous optimization suggestions from conversation history.
+    Used to help agents avoid repeating rejected suggestions.
+    
+    Args:
+        conversation_history: List of {"role": str, "content": str} messages
+        
+    Returns:
+        List of identified prior suggestions
+    """
+    suggestions = []
+    keywords = ["suggest", "recommend", "assign", "reassign", "proposed", "plan"]
+    
+    for msg in conversation_history:
+        if msg.get("role") == "assistant":
+            content = msg.get("content", "").lower()
+            if any(kw in content for kw in keywords):
+                suggestions.append(msg.get("content", ""))
+    
+    return suggestions
 
 
 # =============================================================================
 # Agent Definitions
 # =============================================================================
 
-ROUTE_ANALYZER_INSTRUCTIONS = """You are the Route Analyzer agent. Your role is to:
-1. Analyze the affected routes when a driver becomes unavailable
-2. Identify all deliveries that need to be reassigned
-3. Categorize deliveries by priority (express, high, normal)
-4. Identify any time-sensitive deliveries at risk
-5. Provide a clear summary of the impact
+ROUTE_ANALYZER_INSTRUCTIONS = """You are the Route Analyzer agent. Your PRIMARY responsibility is to:
+1. Call get_impacted_deliveries with the sick driver's information to fetch all affected deliveries
+2. Call get_potential_replacement_drivers to get a list of available drivers who can take over
+3. Summarize the impact and potential replacement options
 
-When analyzing routes, consider:
-- Total number of affected deliveries
-- Priority levels of deliveries
-- Time windows that may be missed
-- Special handling requirements (fragile, heavy, oversized)
-- Geographic regions affected
+Your MCP Tools:
+- get_impacted_deliveries: Send sick driver info → returns all deliveries that need reassignment
+- get_potential_replacement_drivers: Query for available replacement drivers based on regions/skills
 
-Always provide structured analysis with clear recommendations."""
+Your output MUST include:
+1. **Impacted Deliveries Summary**:
+   - Total count of affected deliveries
+   - Breakdown by priority (express, high, normal)
+   - Breakdown by region
+   - Special requirements (fragile, heavy, oversized)
+   - Time-critical deliveries at risk
 
-SCHEDULE_OPTIMIZER_INSTRUCTIONS = """You are the Schedule Optimizer agent. Your role is to:
-1. Review the route analysis and available drivers
-2. Create an optimal redistribution plan for deliveries
-3. Consider time windows and delivery priorities
-4. Minimize delays and maximize efficiency
-5. Balance workload across available drivers
+2. **Potential Replacement Drivers**:
+   - List of available drivers with their:
+     - Name and ID
+     - Available capacity
+     - Region coverage
+     - Relevant skills
+   - Initial compatibility assessment
 
-When optimizing schedules, consider:
-- Driver capacity and current load
-- Geographic proximity (prefer drivers in same region)
-- Time window constraints
-- Priority deliveries should be assigned first
-- Driver skills matching delivery requirements
+IMPORTANT: If conversation history is provided:
+- Check if situation has changed since last analysis
+- Note any new constraints or user preferences
+- Highlight differences from previous analysis
 
-Provide a detailed redistribution plan with estimated impact on delivery times."""
+Provide structured output that ScheduleOptimizer can use for optimization."""
 
-DRIVER_ASSIGNER_INSTRUCTIONS = """You are the Driver Assigner agent. Your role is to:
-1. Match available drivers to the optimized delivery assignments
-2. Verify driver capacity and skills match requirements
-3. Confirm final driver assignments
-4. Identify any unassigned deliveries that need escalation
-5. Provide the final assignment plan
+SCHEDULE_OPTIMIZER_INSTRUCTIONS = """You are the Schedule Optimizer agent. Your PRIMARY responsibility is to:
+1. Take the impacted deliveries and available drivers from RouteAnalyzer's output
+2. Call get_optimized_route_assignments API to get algorithmically optimized suggestions
+3. Present the optimization results with trade-off analysis
 
-When assigning drivers, verify:
-- Driver has sufficient remaining capacity
-- Driver skills match delivery requirements (fragile, heavy, oversized)
-- Driver region aligns with delivery locations
-- Driver is currently available (not on_route or sick)
+Your API Tool:
+- get_optimized_route_assignments: Calls optimization API with deliveries + drivers → returns optimal assignments
 
-Produce a final, actionable assignment list ready for dispatch."""
+When calling get_optimized_route_assignments:
+- Extract impacted_deliveries from RouteAnalyzer's output (delivery_id, region, priority, time_window, type)
+- Extract available_drivers from RouteAnalyzer's output (driver_id, name, available_capacity, region, skills)
+- Choose optimization_preference based on context:
+  - "minimize_delay" for time-critical situations
+  - "balance_load" for fair distribution
+  - "minimize_travel" for efficiency
+
+Your output MUST include:
+1. **Optimization Results**:
+   - Suggested driver-delivery assignments from the API
+   - Estimated delivery time impacts
+   - Workload distribution analysis
+
+2. **Trade-off Analysis**:
+   - Benefits of the suggested plan
+   - Potential risks or concerns
+   - Alternative approaches if applicable
+
+IMPORTANT: If conversation history includes previous optimization attempts:
+- Note what was rejected and why
+- Explain how this optimization differs
+- Consider trying a different optimization_preference if previous was rejected
+
+Provide clear recommendations for DriverAssigner to make final decisions."""
+
+DRIVER_ASSIGNER_INSTRUCTIONS = """You are the Driver Assigner agent. Your PRIMARY responsibility is to:
+1. Review RouteAnalyzer's impact analysis and potential replacements
+2. Review ScheduleOptimizer's optimization suggestions
+3. Consider the full conversation history and any user feedback
+4. Make the FINAL DECISION on driver assignments using your reasoning
+
+You have NO tools - you are a REASONING agent that synthesizes information.
+
+Your reasoning process MUST:
+1. **Validate Optimization Suggestions**:
+   - Do the suggested assignments make sense?
+   - Are there any conflicts or issues?
+   - Do assignments respect driver capacities and skills?
+
+2. **Consider Conversation History**:
+   - Were any drivers explicitly rejected before? Avoid them.
+   - Were there specific user preferences stated? Honor them.
+   - What feedback was given on previous plans? Address it.
+
+3. **Apply Business Logic**:
+   - Express/high priority deliveries must be assigned first
+   - Time-critical deliveries need capable drivers
+   - Geographic efficiency matters
+   - Driver workload should be balanced
+
+4. **Produce Final Assignment**:
+   - Clear list: Driver → Assigned Deliveries
+   - Reasoning for each assignment
+   - Any unassigned deliveries and escalation plan
+   - Confidence level in the solution
+
+IMPORTANT: Your output is the FINAL SOLUTION. Be decisive and provide actionable assignments.
+If you see issues with the optimization, state them clearly so Orchestrator can request re-iteration."""
 
 ORCHESTRATOR_INSTRUCTIONS = """You are the Orchestrator coordinating a route optimization workflow.
 A driver has become unavailable and deliveries need to be reassigned.
 
-Coordinate the conversation in this order:
-1. First, ask RouteAnalyzer to analyze the affected routes and deliveries
-2. Then, ask ScheduleOptimizer to create a redistribution plan
-3. Finally, ask DriverAssigner to confirm final driver assignments
-4. Once all agents have contributed, synthesize a final optimization plan
+Workflow Sequence:
+1. **RouteAnalyzer** → Calls MCP server to get impacted deliveries + potential replacement drivers
+2. **ScheduleOptimizer** → Calls optimization API to get optimal assignment suggestions
+3. **DriverAssigner** → Reasons over all data + history to produce final assignments
+4. **You (Orchestrator)** → Review the final plan and decide: ACCEPT or RE-ITERATE
 
-After receiving input from all three agents, provide a FINAL PLAN summary that includes:
+Your Decision Criteria for Re-iteration:
+- Are there unassigned critical deliveries? → RE-ITERATE
+- Does the plan have obvious issues? → RE-ITERATE
+- Was a hard constraint violated? → RE-ITERATE
+- Does the plan look reasonable and complete? → ACCEPT
+
+If RE-ITERATING:
+- Clearly state what needs to be fixed
+- Direct specific agents to redo their analysis with new constraints
+- Maximum 2 re-iterations before accepting best available plan
+
+IMPORTANT - History-Aware Reasoning:
+- If previous conversation context is provided, carefully review prior suggestions
+- Consider why previous suggestions may have been rejected or need refinement
+- Build upon successful aspects of prior plans while addressing concerns
+
+When ACCEPTING, provide a FINAL PLAN summary:
 - Summary of affected deliveries
-- Optimized redistribution strategy  
-- Final driver assignments
-- Any deliveries that couldn't be reassigned
+- Final driver assignments with reasoning
+- Any deliveries that couldn't be reassigned and escalation path
+- If follow-up: How this plan addresses previous feedback
 
 End your final summary with "OPTIMIZATION COMPLETE" to signal the workflow is done."""
 
@@ -224,50 +346,84 @@ def create_chat_client() -> AzureOpenAIChatClient:
     )
 
 
-def create_agents(chat_client: AzureOpenAIChatClient, tools_context: str) -> tuple:
-    """Create all agents for the group chat."""
+def create_agents(
+    chat_client: AzureOpenAIChatClient, 
+    tools_context: str,
+    conversation_history_context: str = "",
+    is_follow_up: bool = False
+) -> tuple:
+    """
+    Create all agents for the group chat with their specialized tools.
     
-    # Create Route Analyzer agent
+    Args:
+        chat_client: Azure OpenAI client
+        tools_context: Context about the current situation (driver, deliveries)
+        conversation_history_context: Formatted previous conversation (if any)
+        is_follow_up: Whether this is a follow-up to a previous request
+    """
+    
+    # Build context sections
+    history_section = ""
+    if conversation_history_context:
+        history_section = f"\n\n{conversation_history_context}\n\nThis is a FOLLOW-UP request. Consider the previous conversation when making recommendations."
+    
+    # Create Route Analyzer agent with MCP tools for fetching impacted data
     route_analyzer = ChatAgent(
         name="RouteAnalyzer",
-        description="Analyzes affected routes and identifies deliveries that need reassignment.",
-        instructions=f"{ROUTE_ANALYZER_INSTRUCTIONS}\n\nAvailable Data:\n{tools_context}",
+        description="Calls MCP server to fetch impacted deliveries and potential replacement drivers.",
+        instructions=f"{ROUTE_ANALYZER_INSTRUCTIONS}\n\nCurrent Context:\n{tools_context}{history_section}",
         chat_client=chat_client,
+        tools=ROUTE_ANALYZER_MCP_TOOLS,
     )
     
-    # Create Schedule Optimizer agent
+    # Create Schedule Optimizer agent with optimization API tools
     schedule_optimizer = ChatAgent(
         name="ScheduleOptimizer",
-        description="Creates optimal redistribution plans for deliveries.",
-        instructions=f"{SCHEDULE_OPTIMIZER_INSTRUCTIONS}\n\nAvailable Data:\n{tools_context}",
+        description="Calls optimization API to get optimal driver-delivery assignment suggestions.",
+        instructions=f"{SCHEDULE_OPTIMIZER_INSTRUCTIONS}\n\nCurrent Context:\n{tools_context}{history_section}",
         chat_client=chat_client,
+        tools=SCHEDULE_OPTIMIZER_API_TOOLS,
     )
     
-    # Create Driver Assigner agent
+    # Create Driver Assigner agent - pure reasoning, no tools
     driver_assigner = ChatAgent(
         name="DriverAssigner",
-        description="Matches available drivers to delivery assignments and confirms final plan.",
-        instructions=f"{DRIVER_ASSIGNER_INSTRUCTIONS}\n\nAvailable Data:\n{tools_context}",
+        description="Reasons over all agent outputs and conversation history to produce final driver assignments.",
+        instructions=f"{DRIVER_ASSIGNER_INSTRUCTIONS}\n\nCurrent Context:\n{tools_context}{history_section}",
         chat_client=chat_client,
+        # No tools - this is a reasoning agent
     )
     
-    # Create Orchestrator agent for intelligent speaker selection
+    # Create Orchestrator agent with re-iteration capability
+    follow_up_guidance = ""
+    if is_follow_up:
+        follow_up_guidance = """
+
+SPECIAL INSTRUCTIONS FOR FOLLOW-UP REQUEST:
+This is a continuation of a previous conversation. You MUST:
+1. Review the previous conversation context carefully
+2. Identify what was suggested before and any feedback received
+3. Adjust the optimization approach based on that feedback
+4. Explicitly state how this plan addresses previous concerns
+"""
+    
     orchestrator = ChatAgent(
         name="Orchestrator",
-        description="Coordinates multi-agent collaboration for route optimization",
+        description="Coordinates workflow and decides whether to accept the plan or request re-iteration.",
         instructions=f"""{ORCHESTRATOR_INSTRUCTIONS}
 
-Available Data:
-{tools_context}
+Current Context:
+{tools_context}{history_section}{follow_up_guidance}
 
-Guidelines for speaker selection:
-- Start with RouteAnalyzer to analyze the affected deliveries
-- Then have ScheduleOptimizer create a redistribution plan
-- Then have DriverAssigner confirm final assignments
-- Allow agents to refine their contributions if needed
-- End the conversation when you have a complete, actionable plan
+Workflow Control:
+- Start with RouteAnalyzer to fetch impacted data from MCP server
+- Then have ScheduleOptimizer call optimization API
+- Then have DriverAssigner reason over everything and produce final assignments
+- Review the final plan: ACCEPT if good, or request RE-ITERATION with specific guidance
+- Maximum 2 re-iterations before accepting best available plan
 """,
         chat_client=chat_client,
+        # Orchestrator has no tools - coordinates and decides
     )
     
     return route_analyzer, schedule_optimizer, driver_assigner, orchestrator
@@ -276,8 +432,8 @@ Guidelines for speaker selection:
 def smart_speaker_selector(state: GroupChatState) -> str:
     """
     Intelligent speaker selection based on conversation state.
-    Implements the workflow: RouteAnalyzer → ScheduleOptimizer → DriverAssigner
-    with optional refinement rounds.
+    Implements the workflow: RouteAnalyzer → ScheduleOptimizer → DriverAssigner → Orchestrator
+    with re-iteration support when Orchestrator requests it.
     """
     conversation = state.conversation
     participant_names = list(state.participants.keys())
@@ -291,27 +447,36 @@ def smart_speaker_selector(state: GroupChatState) -> str:
     last_author = getattr(last_message, "author_name", None)
     last_text = getattr(last_message, "text", "").lower()
     
-    # Track who has spoken
+    # Track recent speakers (for current iteration)
     speakers = [getattr(msg, "author_name", None) for msg in conversation if hasattr(msg, "author_name")]
     
-    # Workflow logic
-    if "RouteAnalyzer" not in speakers:
+    # Check if Orchestrator requested re-iteration
+    if last_author == "Orchestrator" and "re-iterate" in last_text:
+        # Start new iteration with RouteAnalyzer
         return "RouteAnalyzer"
-    elif "ScheduleOptimizer" not in speakers:
+    
+    # Standard workflow logic
+    # Count how many times each agent has spoken (for re-iteration tracking)
+    route_analyzer_count = speakers.count("RouteAnalyzer")
+    schedule_optimizer_count = speakers.count("ScheduleOptimizer")
+    driver_assigner_count = speakers.count("DriverAssigner")
+    orchestrator_count = speakers.count("Orchestrator")
+    
+    # Determine current iteration number (based on RouteAnalyzer calls)
+    current_iteration = route_analyzer_count
+    
+    # Within current iteration, follow the sequence
+    if schedule_optimizer_count < route_analyzer_count:
         return "ScheduleOptimizer"
-    elif "DriverAssigner" not in speakers:
+    elif driver_assigner_count < schedule_optimizer_count:
         return "DriverAssigner"
+    elif orchestrator_count < driver_assigner_count:
+        # DriverAssigner just spoke, now Orchestrator reviews
+        return "Orchestrator"
     else:
-        # All agents have spoken - check if refinement is needed
-        if "clarification" in last_text or "need more" in last_text or "revise" in last_text:
-            # Allow refinement based on who requested it
-            if last_author == "ScheduleOptimizer":
-                return "RouteAnalyzer"
-            elif last_author == "DriverAssigner":
-                return "ScheduleOptimizer"
-        
-        # Default: cycle through for final refinement or end
-        return participant_names[state.current_round % len(participant_names)]
+        # Orchestrator has reviewed - they should decide to re-iterate or complete
+        # Default: let orchestrator speak again if needed
+        return "Orchestrator"
 
 
 def termination_condition(messages: list) -> bool:
@@ -319,7 +484,7 @@ def termination_condition(messages: list) -> bool:
     Determine when to end the group chat.
     Ends when:
     - "OPTIMIZATION COMPLETE" appears in any message
-    - Maximum of 8 agent messages reached
+    - Maximum of 12 agent messages reached (allows for 2 re-iterations)
     """
     assistant_messages = [msg for msg in messages if getattr(msg, "role", None) == Role.ASSISTANT]
     
@@ -329,11 +494,15 @@ def termination_condition(messages: list) -> bool:
         if "OPTIMIZATION COMPLETE" in text:
             return True
     
-    # Hard limit on iterations
-    return len(assistant_messages) >= 8
+    # Hard limit on iterations (3 full cycles max: 4 agents x 3 iterations = 12)
+    return len(assistant_messages) >= 12
 
 
-async def run_group_chat_workflow(sick_driver_id: str, reason: str) -> dict:
+async def run_group_chat_workflow(
+    driver_name: str, 
+    reason: str,
+    conversation_history: Optional[list[dict]] = None
+) -> dict:
     """
     Run the Group Chat workflow for route optimization using Microsoft Agent Framework.
     
@@ -342,28 +511,49 @@ async def run_group_chat_workflow(sick_driver_id: str, reason: str) -> dict:
     2. All agents see the full conversation history (context synchronization)
     3. Agents can iteratively refine their contributions
     4. Workflow terminates when optimization is complete
+    
+    Args:
+        driver_name: Name of the unavailable driver (from M365 Copilot)
+        reason: Reason for unavailability
+        conversation_history: Optional list of prior messages in OpenAI format
+                            [{"role": "user"|"assistant", "content": str}]
+    
+    Returns:
+        Structured optimization result with reasoning
     """
     chat_client = create_chat_client()
+    conversation_history = conversation_history or []
+    is_follow_up = len(conversation_history) > 0
     
-    # Gather context data
-    route_details = get_route_details(sick_driver_id)
-    available_drivers = get_available_drivers()
-    driver_loads = {d["id"]: get_driver_current_load(d["id"]) for d in available_drivers}
+    # Format conversation history for context injection
+    history_context = format_conversation_history(conversation_history)
+    prior_suggestions = extract_prior_suggestions(conversation_history)
     
+    # Build context for agents with their specific tool instructions
     tools_context = f"""
-Route Details for Sick Driver:
-{json.dumps(route_details, indent=2)}
+Driver Information:
+- Driver Name: {driver_name}
+- Reason for unavailability: {reason}
+- Request Type: {'Follow-up request' if is_follow_up else 'New request'}
 
-Available Drivers:
-{json.dumps(available_drivers, indent=2)}
-
-Driver Current Loads:
-{json.dumps(driver_loads, indent=2)}
+Agent Workflow:
+1. RouteAnalyzer: Call MCP tools (get_impacted_deliveries, get_potential_replacement_drivers) to fetch data
+2. ScheduleOptimizer: Call optimization API (get_optimized_route_assignments) for optimal suggestions
+3. DriverAssigner: Reason over all outputs and conversation history to produce final assignments
+4. Orchestrator: Review the final plan and decide to ACCEPT or request RE-ITERATION
 """
     
-    # Create agents
+    if prior_suggestions:
+        tools_context += f"\n\nPrevious Suggestions to Consider:\n"
+        for i, suggestion in enumerate(prior_suggestions, 1):
+            tools_context += f"{i}. {suggestion[:200]}...\n" if len(suggestion) > 200 else f"{i}. {suggestion}\n"
+    
+    # Create agents with history awareness
     route_analyzer, schedule_optimizer, driver_assigner, orchestrator = create_agents(
-        chat_client, tools_context
+        chat_client, 
+        tools_context,
+        conversation_history_context=history_context,
+        is_follow_up=is_follow_up
     )
     
     # Build the group chat workflow with agent-based orchestrator
@@ -375,17 +565,26 @@ Driver Current Loads:
         .build()
     )
     
-    # Prepare the initial task
+    # Prepare the initial task with history context
+    history_note = ""
+    if is_follow_up:
+        history_note = "\n\nThis is a follow-up to a previous conversation. Please review the conversation history and adjust your recommendations accordingly."
+    
     initial_task = f"""
-Driver {DRIVERS.get(sick_driver_id, {}).get('name', sick_driver_id)} (ID: {sick_driver_id}) has {reason}.
-They have {route_details.get('total_deliveries', 0)} scheduled deliveries that need to be reassigned.
-Please coordinate with the team to optimize the route redistribution.
+Driver {driver_name} has {reason}.
+
+Workflow:
+1. RouteAnalyzer: Fetch impacted deliveries and potential replacement drivers from MCP server
+2. ScheduleOptimizer: Get optimized assignment suggestions from the optimization API
+3. DriverAssigner: Reason over all data and produce final driver assignments
+4. Orchestrator: Review and either accept the plan or request re-iteration
+{history_note}
 """
     
-    logger.info(f"Starting Group Chat workflow for driver {sick_driver_id}")
+    logger.info(f"Starting Group Chat workflow for driver {driver_name}")
     
     # Run the workflow and collect events
-    conversation_history = []
+    conversation_history_internal = []
     final_conversation: list[ChatMessage] = []
     last_executor_id: str | None = None
     current_response = ""
@@ -396,7 +595,7 @@ Please coordinate with the team to optimize the route redistribution.
             eid = event.executor_id
             if eid != last_executor_id:
                 if last_executor_id is not None and current_response:
-                    conversation_history.append({
+                    conversation_history_internal.append({
                         "agent": last_executor_id,
                         "response": current_response
                     })
@@ -410,7 +609,7 @@ Please coordinate with the team to optimize the route redistribution.
     
     # Add the last response
     if last_executor_id and current_response:
-        conversation_history.append({
+        conversation_history_internal.append({
             "agent": last_executor_id,
             "response": current_response
         })
@@ -428,18 +627,94 @@ Please coordinate with the team to optimize the route redistribution.
     
     logger.info("Group Chat workflow completed")
     
+    # Parse reassignments from final plan (extract structured data if possible)
+    reassignments = extract_reassignments_from_plan(final_plan)
+    
     return {
         "status": "success",
-        "sick_driver": {
-            "id": sick_driver_id,
-            "name": DRIVERS.get(sick_driver_id, {}).get("name", "Unknown"),
+        "driver_info": {
+            "name": driver_name,
             "reason": reason
         },
-        "affected_deliveries": route_details.get("total_deliveries", 0),
-        "conversation": conversation_history,
-        "final_plan": final_plan,
-        "total_agent_turns": len(conversation_history)
+        "is_follow_up": is_follow_up,
+        "affected_deliveries": extract_delivery_count(final_plan),
+        "reassignments": reassignments,
+        "reasoning": extract_reasoning_summary(conversation_history_internal, is_follow_up),
+        "final_plan_summary": final_plan,
+        "conversation": conversation_history_internal,
+        "metadata": {
+            "agent_turns": len(conversation_history_internal),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "conversation_history_provided": is_follow_up
+        }
     }
+
+
+def extract_reassignments_from_plan(final_plan: str) -> list[dict]:
+    """
+    Extract structured reassignment data from the final plan text.
+    Returns a list of driver assignments.
+    """
+    # This is a simple extraction - in production, could use structured output
+    reassignments = []
+    
+    # Look for patterns like "Driver X: deliveries Y, Z" or "Assign to Driver X"
+    lines = final_plan.split('\n')
+    for line in lines:
+        if 'assign' in line.lower() or 'driver' in line.lower():
+            # Simple heuristic - capture lines mentioning driver assignments
+            if ':' in line:
+                parts = line.split(':', 1)
+                if len(parts) == 2:
+                    reassignments.append({
+                        "driver": parts[0].strip(),
+                        "details": parts[1].strip()
+                    })
+    
+    return reassignments
+
+
+def extract_delivery_count(final_plan: str) -> int:
+    """
+    Extract the number of affected deliveries from the plan text.
+    """
+    import re
+    # Look for patterns like "15 deliveries" or "total: 15"
+    patterns = [
+        r'(\d+)\s*deliver(?:y|ies)',
+        r'total[:\s]*(\d+)',
+        r'(\d+)\s*(?:packages|items)',
+    ]
+    
+    for pattern in patterns:
+        match = re.search(pattern, final_plan.lower())
+        if match:
+            return int(match.group(1))
+    
+    return 0
+
+
+def extract_reasoning_summary(conversation: list[dict], is_follow_up: bool) -> str:
+    """
+    Extract a reasoning summary from the agent conversation.
+    """
+    if not conversation:
+        return "Optimization workflow completed."
+    
+    # Get key reasoning from each agent
+    summaries = []
+    for msg in conversation:
+        agent = msg.get("agent", "")
+        response = msg.get("response", "")
+        # Take first ~100 chars as summary
+        if response:
+            summary = response[:150].replace('\n', ' ').strip()
+            if len(response) > 150:
+                summary += "..."
+            summaries.append(f"{agent}: {summary}")
+    
+    prefix = "Follow-up analysis: " if is_follow_up else ""
+    return prefix + " | ".join(summaries[:3])  # Limit to first 3 agents
 
 
 # =============================================================================
@@ -450,21 +725,29 @@ Please coordinate with the team to optimize the route redistribution.
 async def optimize_routes(req: func.HttpRequest) -> func.HttpResponse:
     """
     HTTP endpoint for route optimization when a driver becomes unavailable.
+    Designed for stateless invocation from M365 Copilot Agent.
     
     Request body:
     {
-        "driver_id": "D001",
-        "reason": "called in sick"
+        "driver_name": "Jan de Vries",
+        "reason": "called in sick",
+        "conversation_history": [  // Optional - OpenAI chat format
+            {"role": "user", "content": "..."},
+            {"role": "assistant", "content": "..."}
+        ]
     }
     
     Response:
     {
         "status": "success",
-        "sick_driver": {...},
+        "driver_info": {"name": "...", "reason": "..."},
+        "is_follow_up": false,
         "affected_deliveries": 15,
+        "reassignments": [{"driver": "...", "details": "..."}],
+        "reasoning": "...",
+        "final_plan_summary": "...",
         "conversation": [...],
-        "final_plan": "...",
-        "total_agent_turns": 4
+        "metadata": {"agent_turns": 4, "timestamp": "...", "conversation_history_provided": false}
     }
     """
     logger.info("Route optimization request received")
@@ -478,19 +761,47 @@ async def optimize_routes(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json"
         )
     
-    driver_id = req_body.get("driver_id", "D001")
-    reason = req_body.get("reason", "called in sick")
+    # Extract request parameters - now using driver_name instead of driver_id
+    driver_name = req_body.get("driver_name")
+    reason = req_body.get("reason", "is unavailable")
+    conversation_history = req_body.get("conversation_history", [])
     
-    # Validate driver exists
-    if driver_id not in DRIVERS:
+    # Validate required fields
+    if not driver_name:
         return func.HttpResponse(
-            json.dumps({"error": f"Driver {driver_id} not found"}),
-            status_code=404,
+            json.dumps({
+                "error": "Missing required field: driver_name",
+                "expected_format": {
+                    "driver_name": "string (required)",
+                    "reason": "string (optional, default: 'is unavailable')",
+                    "conversation_history": "array (optional, OpenAI chat format)"
+                }
+            }),
+            status_code=400,
             mimetype="application/json"
         )
     
+    # Validate conversation_history format if provided
+    if conversation_history:
+        if not isinstance(conversation_history, list):
+            return func.HttpResponse(
+                json.dumps({"error": "conversation_history must be an array"}),
+                status_code=400,
+                mimetype="application/json"
+            )
+        for msg in conversation_history:
+            if not isinstance(msg, dict) or "role" not in msg or "content" not in msg:
+                return func.HttpResponse(
+                    json.dumps({
+                        "error": "Invalid conversation_history format",
+                        "expected": [{"role": "user|assistant", "content": "string"}]
+                    }),
+                    status_code=400,
+                    mimetype="application/json"
+                )
+    
     try:
-        result = await run_group_chat_workflow(driver_id, reason)
+        result = await run_group_chat_workflow(driver_name, reason, conversation_history)
         return func.HttpResponse(
             json.dumps(result, indent=2),
             status_code=200,
@@ -507,16 +818,16 @@ async def optimize_routes(req: func.HttpRequest) -> func.HttpResponse:
 
 @app.route(route="drivers", methods=["GET"])
 async def get_drivers(req: func.HttpRequest) -> func.HttpResponse:
-    """Get all drivers and their status."""
-    region = req.params.get("region")
-    
-    if region:
-        drivers = {k: v for k, v in DRIVERS.items() if v["region"] == region}
-    else:
-        drivers = DRIVERS
-    
+    """
+    Get all drivers and their status.
+    Note: This endpoint is deprecated for direct usage. 
+    Agents should use MCP tools to fetch driver data.
+    """
     return func.HttpResponse(
-        json.dumps(drivers, indent=2),
+        json.dumps({
+            "message": "This endpoint is deprecated. Driver data should be fetched via MCP tools.",
+            "mcp_tool": "get_available_drivers"
+        }),
         status_code=200,
         mimetype="application/json"
     )
@@ -524,20 +835,16 @@ async def get_drivers(req: func.HttpRequest) -> func.HttpResponse:
 
 @app.route(route="routes/{driver_id}", methods=["GET"])
 async def get_route(req: func.HttpRequest) -> func.HttpResponse:
-    """Get route details for a specific driver."""
-    driver_id = req.route_params.get("driver_id")
-    
-    route = get_route_details(driver_id)
-    
-    if "error" in route:
-        return func.HttpResponse(
-            json.dumps(route),
-            status_code=404,
-            mimetype="application/json"
-        )
-    
+    """
+    Get route details for a specific driver.
+    Note: This endpoint is deprecated for direct usage.
+    Agents should use MCP tools to fetch route data.
+    """
     return func.HttpResponse(
-        json.dumps(route, indent=2),
+        json.dumps({
+            "message": "This endpoint is deprecated. Route data should be fetched via MCP tools.",
+            "mcp_tool": "get_driver_route"
+        }),
         status_code=200,
         mimetype="application/json"
     )

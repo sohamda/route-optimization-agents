@@ -175,6 +175,17 @@ module openAiRoleUser 'core/security/role.bicep' = if (!empty(principalId)) {
   }
 }
 
+// RBAC: Grant deploying user access to Storage (Storage Blob Data Contributor - required for azd deploy)
+module storageBlobRoleUser 'core/security/role.bicep' = if (!empty(principalId)) {
+  name: 'storage-blob-role-user'
+  scope: rg
+  params: {
+    principalId: principalId
+    roleDefinitionId: 'ba92f5b4-2d11-453d-a403-e96b0029c9fe' // Storage Blob Data Contributor
+    principalType: 'User'
+  }
+}
+
 // RBAC: Grant Function App access to Storage (Storage Blob Data Owner)
 module storageBlobRoleFunction 'core/security/role.bicep' = {
   name: 'storage-blob-role-function'
